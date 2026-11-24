@@ -24,9 +24,9 @@ import {
   VARIANT_VALUE,
 } from '../src/experiment.js';
 
-const env = (name: string, fallback?: string): string => {
-  const v = process.env[name] ?? fallback;
-  if (!v) throw new Error(`Missing ${name}`);
+const env = (key: string, fallback?: string): string => {
+  const v = process.env[key] ?? fallback;
+  if (!v) throw new Error(`Missing ${key}`);
   return v;
 };
 
