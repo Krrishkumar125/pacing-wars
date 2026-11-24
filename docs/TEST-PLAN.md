@@ -21,7 +21,7 @@
 1. `npm run bootstrap` twice: second run creates nothing new.
 2. Warehouse card shows Connected; "events received" goes up during a run.
 3. Experiment page: exposures split roughly 50/50 across 320 customers (sample ratio check passes).
-4. Kill switch: turn `llm_jobs_paused` on mid run. Within 5 to 10 s the fake API request count stops growing (`curl localhost:4010/stats`). Turn it off; jobs resume and finish.
+4. Kill switch: `npm run experiment -- kill on` mid run. Within 5 to 10 s the fake API request count stops growing (`curl localhost:4010/stats`). `kill off`; jobs resume and finish. (Dry run on 24 Nov: 0 requests from 8 s to 20 s after `kill on`.)
 5. Results page numbers match Flagsmith's per variant means (sum / n for each metric).
 6. `npm run experiment -- ship <winner>`: experiment shows Completed with the rollout decision; a new customer id gets the winner's value.
 7. Full run completeness: report shows N of N jobs recorded.

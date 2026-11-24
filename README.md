@@ -7,17 +7,17 @@ Built for Toggle Wars (Flagsmith x WeMakeDevs), Track 1: Test Something Real.
 
 ## The experiment
 
-|                |                                                                                                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hypothesis     | When a customer sends a burst of LLM jobs bigger than its rate limit, client side token pacing finishes more jobs within 60 seconds than retrying on 429 with full jitter, and it cuts 429s per job. |
-| Flag           | `llm_call_strategy`, multivariate. Control `full_jitter_retry`, variant `token_pacing`.                                                                                                              |
-| Unit           | A customer (Flagsmith identity). Each customer keeps one strategy for the whole run.                                                                                                                 |
-| Primary metric | `job_done_within_60s`, **Mean**, one event per job with value 1 or 0. Higher is better.                                                                                                              |
-| Guardrail      | `provider_429s_per_job`, Mean, number of 429 answers per job. Lower is better.                                                                                                                       |
-| Extra          | `job_latency_seconds`, Mean, informational.                                                                                                                                                          |
-| Traffic        | 320 simulated customers on three plans, sending seeded bursts of jobs. About 9,500 jobs per run.                                                                                                     |
-| Decision rule  | Ship `token_pacing` if Flagsmith's chance to win on the primary metric is at least 95% and the 429 guardrail did not get worse. Otherwise keep the control.                                          |
-| Kill switch    | `llm_jobs_paused`. Turn it on and workers stop calling the provider within a few seconds; jobs wait in the queue.                                                                                    |
+|                |                                                                                                                                                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Hypothesis     | When a customer sends a burst of LLM jobs bigger than its rate limit, client side token pacing finishes more jobs within 60 seconds than retrying on 429 with full jitter, and it cuts 429s per job.                           |
+| Flag           | `llm_call_strategy`, multivariate. Control `full_jitter_retry`, variant `token_pacing`.                                                                                                                                        |
+| Unit           | A customer (Flagsmith identity). Each customer keeps one strategy for the whole run.                                                                                                                                           |
+| Primary metric | `job_done_within_60s`, **Mean**, one event per job with value 1 or 0. Higher is better.                                                                                                                                        |
+| Guardrail      | `provider_429s_per_job`, Mean, number of 429 answers per job. Lower is better.                                                                                                                                                 |
+| Extra          | `job_latency_seconds`, Mean, informational.                                                                                                                                                                                    |
+| Traffic        | 320 simulated customers on three plans, sending seeded bursts of jobs. About 9,500 jobs per run.                                                                                                                               |
+| Decision rule  | Ship `token_pacing` if Flagsmith's chance to win on the primary metric is at least 95% and the 429 guardrail did not get worse. Otherwise keep the control.                                                                    |
+| Kill switch    | `llm_jobs_paused`. Turn it on and no worker sends another provider call after the next flag refresh (5 s), including jobs that are mid retry or waiting for budget. Jobs wait in the queue and continue when it is turned off. |
 
 Why a Mean metric and not an Occurrence metric: Flagsmith aggregates every metric per identity first. An Occurrence metric only asks "did this customer ever have an on time job", which is close to 100% in both arms. Sending 1 or 0 per job with a Mean metric compares each customer's on time rate, which is the thing we care about.
 
@@ -71,6 +71,7 @@ SIM_RUN_ID=run-1 npm run simulate         # terminal 3: 320 customers over 3 min
 npm run experiment -- refresh             # ask Flagsmith to recompute (at most every 5 minutes)
 SIM_RUN_ID=run-1 npm run report           # writes results/run-1/index.html
 npm run experiment -- ship token_pacing   # only if the decision rule says so
+npm run experiment -- kill on             # kill switch (and kill off)
 ```
 
 Self hosted Experimentation stores events in Flagsmith's own Postgres when the environment's warehouse is "Flagsmith database". The bootstrap script sets that up. Flagsmith's docs say this is meant for trying Experimentation out, not for production traffic.
