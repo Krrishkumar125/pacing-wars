@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LlmHttpError } from '../src/llm/client.js';
 import { FullJitterRetry, fullJitterDelay, retryAfterMs } from '../src/strategies/fullJitterRetry.js';
+import { KillSwitchError } from '../src/strategies/types.js';
 import { fakeClock } from './helpers.js';
 
 const ok = { usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, headers: {} };
@@ -49,6 +50,25 @@ describe('FullJitterRetry', () => {
     expect(out.ok).toBe(false);
     expect(out.rateLimited).toBe(3);
     expect(out.attempts).toBe(3);
+  });
+
+  it('stops when the next wait would pass the total time budget', async () => {
+    const clock = fakeClock();
+    const s = new FullJitterRetry({ clock, random: () => 0, maxTotalMs: 1_000 });
+    const out = await s.execute({
+      customerId: 'c',
+      chargedTokens: 1,
+      send: sender([tooMany({ 'retry-after-ms': '600' }), tooMany({ 'retry-after-ms': '600' }), null]),
+    });
+    expect(out).toMatchObject({ ok: false, attempts: 2, rateLimited: 2, error: 'retry time budget used up' });
+    expect(clock.sleeps).toEqual([600]);
+  });
+
+  it('lets the kill switch through instead of retrying', async () => {
+    const s = new FullJitterRetry({ clock: fakeClock() });
+    await expect(
+      s.execute({ customerId: 'c', chargedTokens: 1, send: sender([tooMany(), new KillSwitchError()]) }),
+    ).rejects.toBeInstanceOf(KillSwitchError);
   });
 
   it('does not retry other errors', async () => {

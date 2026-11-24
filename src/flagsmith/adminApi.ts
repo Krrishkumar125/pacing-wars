@@ -215,6 +215,23 @@ export class FlagsmithAdminApi {
     return this.request('GET', `environments/${environmentKey}/experiments/${id}/results/`);
   }
 
+  /** Turn a flag on or off in one environment (the environment default, not an override). */
+  async setFlagEnabled(environmentKey: string, featureName: string, enabled: boolean): Promise<boolean> {
+    const states = rows(
+      await this.request<
+        Paged<{ id: number; enabled: boolean; feature: number; identity: unknown; feature_segment: unknown }>
+      >('GET', `environments/${environmentKey}/featurestates/?feature_name=${encodeURIComponent(featureName)}`),
+    ).filter((x) => x.identity == null && x.feature_segment == null);
+    if (states.length !== 1)
+      throw new Error(`expected one environment state for ${featureName}, found ${states.length}`);
+    const updated = await this.request<{ enabled: boolean }>(
+      'PATCH',
+      `environments/${environmentKey}/featurestates/${states[0]!.id}/`,
+      { enabled },
+    );
+    return updated.enabled;
+  }
+
   async getExposures(environmentKey: string, id: number): Promise<unknown> {
     return this.request('GET', `environments/${environmentKey}/experiments/${id}/exposures/`);
   }

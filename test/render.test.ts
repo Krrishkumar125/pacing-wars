@@ -55,6 +55,13 @@ describe('results page', () => {
     expect(explain(input).join(' ')).toContain('no clear winner yet');
   });
 
+  it('never claims a flat 100% chance', () => {
+    const sure = { ...input, flagsmith: { metrics: [metric(1, 1)], srm_p_value: null } };
+    const html = renderHtml(sure);
+    expect(html).toContain('over 99.9%');
+    expect(html).not.toContain('>100.0%<');
+  });
+
   it('uses no em or en dashes anywhere', () => {
     expect(renderHtml(input)).not.toMatch(/[\u2013\u2014]/);
   });

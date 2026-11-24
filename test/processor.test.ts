@@ -100,6 +100,15 @@ describe('processLlmJob', () => {
     expect(gateway.events).toEqual([]);
   });
 
+  it('kill switch turned on mid job: the next provider call is not sent and the job is parked', async () => {
+    const { deps, gateway, sent } = setup(10);
+    let checks = 0;
+    gateway.isPaused = async () => checks++ > 0; // off at the start, on before the first call
+    expect(await processLlmJob('j1', job(), deps)).toEqual({ status: 'paused' });
+    expect(sent).toEqual([]);
+    expect(gateway.events).toEqual([]);
+  });
+
   it('records each job id once, even if a stalled job is processed again', async () => {
     const { deps, gateway } = setup(10);
     await processLlmJob('j1', job(), deps);

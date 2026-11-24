@@ -16,6 +16,8 @@ export interface ReportInput {
 }
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+/** Never print a probability as a flat 100% or 0%: the model is never that sure. */
+const chance = (x: number) => (x > 0.999 ? 'over 99.9%' : x < 0.001 ? 'under 0.1%' : pct(x));
 const num = (x: number, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : 'n/a');
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -50,15 +52,15 @@ export function explain(input: ReportInput): string[] {
   );
   if (v === 'variant_wins') {
     out.push(
-      `Flagsmith gives token pacing a ${pct(primary!.inference[VARIANT_KEY]!.chance_to_win)} chance to beat the control on the primary metric, and the guardrail held. That clears the 95% bar set before the run, so token pacing was rolled out to everyone with the same flag.`,
+      `Flagsmith gives token pacing a ${chance(primary!.inference[VARIANT_KEY]!.chance_to_win)} chance to beat the control on the primary metric, and the guardrail held. That clears the 95% bar set before the run, so the decision rule says: roll token pacing out to everyone with the same flag.`,
     );
   } else if (v === 'control_wins') {
     out.push(
-      `Flagsmith puts the chance that token pacing beats the control at only ${pct(primary!.inference[VARIANT_KEY]!.chance_to_win)}. The hypothesis was wrong for this workload, and the control stays.`,
+      `Flagsmith puts the chance that token pacing beats the control at only ${chance(primary!.inference[VARIANT_KEY]!.chance_to_win)}. The hypothesis was wrong for this workload, and the control stays.`,
     );
   } else if (v === 'unclear') {
     out.push(
-      `Flagsmith's chance to win is ${pct(primary!.inference[VARIANT_KEY]!.chance_to_win)}, short of the 95% bar set before the run. The honest answer is "no clear winner yet", so nothing was rolled out.`,
+      `Flagsmith's chance to win is ${chance(primary!.inference[VARIANT_KEY]!.chance_to_win)}, short of the 95% bar set before the run. The honest answer is "no clear winner yet", so nothing was rolled out.`,
     );
   } else {
     out.push('Flagsmith has not computed results for this run yet (it needs at least 50 customers per variant).');
@@ -80,7 +82,7 @@ const armRow = (label: string, s: ArmSummary) => `
 function metricRow(name: string, m: MetricResult | undefined): string {
   const inf = m?.inference[VARIANT_KEY];
   if (!m || !inf) return `<tr><th scope="row">${name}</th><td colspan="3">collecting data</td></tr>`;
-  return `<tr><th scope="row">${name}</th><td>${inf.lift >= 0 ? '+' : ''}${pct(inf.lift)}</td><td>${pct(inf.ci_low)} to ${pct(inf.ci_high)}</td><td>${pct(inf.chance_to_win)}</td></tr>`;
+  return `<tr><th scope="row">${name}</th><td>${inf.lift >= 0 ? '+' : ''}${pct(inf.lift)}</td><td>${pct(inf.ci_low)} to ${pct(inf.ci_high)}</td><td>${chance(inf.chance_to_win)}</td></tr>`;
 }
 
 export function renderHtml(input: ReportInput): string {

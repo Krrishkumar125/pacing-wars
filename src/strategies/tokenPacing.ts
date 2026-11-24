@@ -10,14 +10,14 @@
  */
 import type { Pacer } from 'llm-pacer';
 import { isRateLimited } from '../llm/client.js';
-import type { CallStrategy, JobCall, StrategyOutcome } from './types.js';
+import { KillSwitchError, type CallStrategy, type JobCall, type StrategyOutcome } from './types.js';
 
 export interface TokenPacingOptions {
   /** Returns the pacer (budget) for one customer. Cache it; creating one is cheap but not free. */
   pacerFor: (customerId: string) => Pacer;
   /** Retries after a 429 that slipped through. */
   retries?: number;
-  /** Longest a job waits for budget before giving up. */
+  /** Longest a job waits for budget before giving up. Same 5 minute budget as the control. */
   maxWaitMs?: number;
 }
 
@@ -28,7 +28,7 @@ export class TokenPacing implements CallStrategy {
 
   constructor(private readonly opts: TokenPacingOptions) {
     this.retries = opts.retries ?? 5;
-    this.maxWaitMs = opts.maxWaitMs ?? 10 * 60_000;
+    this.maxWaitMs = opts.maxWaitMs ?? 5 * 60_000;
   }
 
   async execute(call: JobCall): Promise<StrategyOutcome> {
@@ -55,6 +55,7 @@ export class TokenPacing implements CallStrategy {
       );
       return { ok: true, attempts, rateLimited };
     } catch (err) {
+      if (err instanceof KillSwitchError) throw err;
       return { ok: false, attempts, rateLimited, error: String((err as Error).message ?? err) };
     }
   }

@@ -8,12 +8,13 @@
  *   npm run experiment -- results          # print Flagsmith's results JSON
  *   npm run experiment -- ship token_pacing        # complete it and roll the winner out to everyone
  *   npm run experiment -- ship full_jitter_retry   # or keep the control
+ *   npm run experiment -- kill on|off      # kill switch: pause or resume every worker
  *
  * Reads FLAGSMITH_ADMIN_TOKEN from the environment and the rest from .env.flagsmith.
  */
 import { readFileSync } from 'node:fs';
 import { FlagsmithAdminApi } from '../src/flagsmith/adminApi.js';
-import { CONTROL_VALUE, STRATEGY_FLAG, VARIANT_KEY, VARIANT_VALUE } from '../src/experiment.js';
+import { CONTROL_VALUE, KILL_SWITCH_FLAG, STRATEGY_FLAG, VARIANT_KEY, VARIANT_VALUE } from '../src/experiment.js';
 
 const file = Object.fromEntries(
   readFileSync('.env.flagsmith', 'utf8')
@@ -71,6 +72,12 @@ switch (cmd) {
     }
     const e = await api.experimentAction(envKey, id, 'complete', body);
     print({ id, status: e.status, rollout_decision: e.rollout_decision, shipped: arg });
+    break;
+  }
+  case 'kill': {
+    if (arg !== 'on' && arg !== 'off') throw new Error('kill needs on or off');
+    const e = await api.setFlagEnabled(envKey, KILL_SWITCH_FLAG, arg === 'on');
+    print({ flag: KILL_SWITCH_FLAG, enabled: e });
     break;
   }
   default:

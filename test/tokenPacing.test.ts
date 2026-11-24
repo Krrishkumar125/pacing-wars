@@ -2,6 +2,7 @@ import { createPacer } from 'llm-pacer';
 import { describe, expect, it } from 'vitest';
 import { LlmHttpError } from '../src/llm/client.js';
 import { TokenPacing } from '../src/strategies/tokenPacing.js';
+import { KillSwitchError } from '../src/strategies/types.js';
 
 const ok = { usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, headers: {} };
 
@@ -44,5 +45,19 @@ describe('TokenPacing', () => {
     const out = await s.execute({ customerId: 'c', chargedTokens: 100, send: async () => ok });
     expect(out.ok).toBe(false);
     expect(out.attempts).toBe(0);
+  });
+
+  it('lets the kill switch through', async () => {
+    const pacer = createPacer({ name: 't4', limits: { rpm: 100 } });
+    const s = new TokenPacing({ pacerFor: () => pacer });
+    await expect(
+      s.execute({
+        customerId: 'c',
+        chargedTokens: 1,
+        send: async () => {
+          throw new KillSwitchError();
+        },
+      }),
+    ).rejects.toBeInstanceOf(KillSwitchError);
   });
 });

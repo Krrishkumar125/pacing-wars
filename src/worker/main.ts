@@ -42,7 +42,6 @@ const pacerFor =
           rpm: Math.floor(plan.rpm * cfg.worker.pacerHeadroom),
           tpm: Math.floor(plan.tpm * cfg.worker.pacerHeadroom),
         },
-        maxWaitMs: 10 * 60_000,
       });
       pacers.set(name, pacer);
     }

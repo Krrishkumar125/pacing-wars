@@ -2,6 +2,8 @@
  * The job processor: one LLM job for one customer.
  *
  * 1. Kill switch on? Put the job back (delayed) without calling the provider.
+ *    It is checked again before every single provider call, so jobs that are
+ *    already retrying or waiting for budget stop sending too.
  * 2. Ask Flagsmith which strategy this customer gets.
  * 3. Run the call through that strategy.
  * 4. Record the outcome exactly once (a Redis SET NX guards against a stalled
@@ -16,7 +18,7 @@ import { estimatePromptTokens } from '../fake-llm/server.js';
 import type { ChatFn } from '../llm/client.js';
 import { syntheticPrompt } from '../llm/client.js';
 import type { Clock } from '../lib/clock.js';
-import type { CallStrategy } from '../strategies/types.js';
+import { KillSwitchError, type CallStrategy } from '../strategies/types.js';
 
 export interface LlmJobData {
   runId: string;
@@ -64,11 +66,20 @@ export async function processLlmJob(jobId: string, data: LlmJobData, deps: Proce
   const strategy = await deps.gateway.strategyFor(data.customerId);
   const prompt = syntheticPrompt(data.promptTokens);
   const chargedTokens = estimatePromptTokens([{ content: prompt }]) + data.maxTokens;
-  const outcome = await deps.strategies[strategy].execute({
-    customerId: data.customerId,
-    chargedTokens,
-    send: () => deps.chat({ apiKey: data.customerId, prompt, maxTokens: data.maxTokens }),
-  });
+  let outcome;
+  try {
+    outcome = await deps.strategies[strategy].execute({
+      customerId: data.customerId,
+      chargedTokens,
+      send: async () => {
+        if (await deps.gateway.isPaused()) throw new KillSwitchError();
+        return deps.chat({ apiKey: data.customerId, prompt, maxTokens: data.maxTokens });
+      },
+    });
+  } catch (err) {
+    if (err instanceof KillSwitchError) return { status: 'paused' };
+    throw err;
+  }
 
   const finishedAt = deps.clock.now();
   const latencyMs = finishedAt - data.enqueuedAt;

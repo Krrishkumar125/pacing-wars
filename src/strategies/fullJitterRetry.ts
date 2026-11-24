@@ -7,7 +7,7 @@
  */
 import { isRateLimited } from '../llm/client.js';
 import { realClock, type Clock } from '../lib/clock.js';
-import type { CallStrategy, JobCall, StrategyOutcome } from './types.js';
+import { KillSwitchError, type CallStrategy, type JobCall, type StrategyOutcome } from './types.js';
 
 export interface FullJitterOptions {
   baseMs?: number;
@@ -15,6 +15,11 @@ export interface FullJitterOptions {
   /** Total attempts including the first. */
   maxAttempts?: number;
   honorRetryAfter?: boolean;
+  /**
+   * Give up once the next wait would take the job past this many ms in total.
+   * OpenAI: "Limit both the number of attempts and the total time spent retrying."
+   */
+  maxTotalMs?: number;
   clock?: Clock;
   random?: () => number;
 }
@@ -37,6 +42,7 @@ export class FullJitterRetry implements CallStrategy {
   private readonly capMs: number;
   private readonly maxAttempts: number;
   private readonly honorRetryAfter: boolean;
+  private readonly maxTotalMs: number;
   private readonly clock: Clock;
   private readonly random: () => number;
 
@@ -45,17 +51,20 @@ export class FullJitterRetry implements CallStrategy {
     this.capMs = opts.capMs ?? 30_000;
     this.maxAttempts = opts.maxAttempts ?? 10;
     this.honorRetryAfter = opts.honorRetryAfter ?? true;
+    this.maxTotalMs = opts.maxTotalMs ?? 5 * 60_000;
     this.clock = opts.clock ?? realClock;
     this.random = opts.random ?? Math.random;
   }
 
   async execute(call: JobCall): Promise<StrategyOutcome> {
     let rateLimited = 0;
+    const startedAt = this.clock.now();
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       try {
         await call.send();
         return { ok: true, attempts: attempt + 1, rateLimited };
       } catch (err) {
+        if (err instanceof KillSwitchError) throw err;
         if (!isRateLimited(err)) {
           return { ok: false, attempts: attempt + 1, rateLimited, error: String((err as Error).message ?? err) };
         }
@@ -64,6 +73,9 @@ export class FullJitterRetry implements CallStrategy {
         let delay = fullJitterDelay(attempt, this.baseMs, this.capMs, this.random);
         const hint = this.honorRetryAfter ? retryAfterMs(err.headers) : undefined;
         if (hint !== undefined) delay = Math.max(delay, hint);
+        if (this.clock.now() + delay - startedAt > this.maxTotalMs) {
+          return { ok: false, attempts: attempt + 1, rateLimited, error: 'retry time budget used up' };
+        }
         await this.clock.sleep(delay);
       }
     }

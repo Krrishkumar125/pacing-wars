@@ -21,3 +21,14 @@ export interface CallStrategy {
   readonly name: string;
   execute(call: JobCall): Promise<StrategyOutcome>;
 }
+
+/**
+ * Thrown by JobCall.send when the kill switch is on. Strategies must let it
+ * through (no retry, no failure record) so the processor can park the job.
+ */
+export class KillSwitchError extends Error {
+  constructor() {
+    super('kill switch is on');
+    this.name = 'KillSwitchError';
+  }
+}
