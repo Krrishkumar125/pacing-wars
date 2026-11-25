@@ -11,6 +11,7 @@ import { QUEUE_NAME, loadConfig } from '../config.js';
 import { realClock } from '../lib/clock.js';
 import type { LlmJobData } from '../worker/processor.js';
 import { buildCustomers } from './customers.js';
+import { writeRunMeta } from './runMeta.js';
 
 const cfg = loadConfig();
 const runId = process.env.SIM_RUN_ID || `run-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`;
@@ -36,6 +37,13 @@ console.log(
 );
 
 const start = realClock.now();
+await writeRunMeta(connection, runId, {
+  customers: customers.length,
+  seed: cfg.seed,
+  spreadMs: cfg.sim.spreadMs,
+  jobs: schedule.length,
+  startedAt: start,
+});
 for (let i = 0; i < schedule.length;) {
   const due = schedule[i]!.atMs;
   const wait = start + due - realClock.now();
