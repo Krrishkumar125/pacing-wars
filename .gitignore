@@ -6,3 +6,5 @@ results/dry-*/
 results/smoke-*/
 results/it-*/
 *.log
+results/demo-*/
+dump.rdb
