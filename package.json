@@ -19,7 +19,8 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "experiment": "tsx scripts/experiment.ts"
+    "experiment": "tsx scripts/experiment.ts",
+    "peek": "tsx scripts/peek.ts"
   },
   "dependencies": {
     "@flagsmith/nodejs": "^9.5.0",
