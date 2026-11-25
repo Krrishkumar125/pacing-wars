@@ -20,7 +20,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "experiment": "tsx scripts/experiment.ts",
-    "peek": "tsx scripts/peek.ts"
+    "peek": "tsx scripts/peek.ts",
+    "dashboard": "tsx src/dashboard/main.ts",
+    "demo": "tsx scripts/demo.ts"
   },
   "dependencies": {
     "@flagsmith/nodejs": "^9.5.0",
