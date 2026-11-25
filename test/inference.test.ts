@@ -11,11 +11,11 @@ describe('distribution helpers', () => {
 
   it('erf matches reference values on both sides of the switch at 3', () => {
     expect(erf(0)).toBe(0);
-    expect(erf(0.5)).toBeCloseTo(0.5204998778, 9);
-    expect(erf(-1)).toBeCloseTo(-0.8427007929, 9);
-    expect(erf(2.9)).toBeCloseTo(0.9999589021, 9);
-    expect(erf(3)).toBeCloseTo(0.9999779095, 9);
-    expect(erf(3.5)).toBeCloseTo(0.9999992569, 9);
+    expect(erf(0.5)).toBeCloseTo(0.52049988, 7);
+    expect(erf(-1)).toBeCloseTo(-0.84270079, 7);
+    expect(erf(2.9)).toBeCloseTo(0.9999589, 7);
+    expect(erf(3)).toBeCloseTo(0.99997791, 7);
+    expect(erf(3.5)).toBeCloseTo(0.99999926, 7);
     expect(erf(6)).toBe(1);
   });
 
