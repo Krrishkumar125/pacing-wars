@@ -83,6 +83,16 @@ npm test             # unit tests, plus a Redis + BullMQ end to end test when Re
 npm run typecheck
 ```
 
+The Flagsmith test runs the worker's flag code against a real Flagsmith server. It turns the kill switch on and off, so it only runs when you opt in, and it refuses to run in an environment called `Experiment`:
+
+```bash
+FLAGSMITH_ENV=IntegrationTest npm run bootstrap && npm run experiment -- start
+set -a; . ./.env.flagsmith; set +a
+FLAGSMITH_IT=1 npm test
+```
+
+While a run is going, `npm run peek -- run-1` prints the job log summary so far.
+
 ## Results
 
 See `results/` and the results page. The page says plainly when the variant loses or the result is unclear.
