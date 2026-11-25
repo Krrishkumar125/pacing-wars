@@ -12,8 +12,9 @@ import { createChatClient } from '../llm/client.js';
 import { limitsForKey } from '../sim/customers.js';
 import { FullJitterRetry } from '../strategies/fullJitterRetry.js';
 import { TokenPacing } from '../strategies/tokenPacing.js';
-import { createLlmWorker } from './createWorker.js';
+import { SlotGauge, createLlmWorker } from './createWorker.js';
 import { RedisOutcomeStore } from './outcomeStore.js';
+import { RedisTelemetry } from './telemetry.js';
 
 const cfg = loadConfig();
 const connection = new Redis(cfg.redisUrl, { maxRetriesPerRequest: null });
@@ -49,7 +50,9 @@ const pacerFor =
   };
 
 const jitter = new FullJitterRetry();
+const slots = new SlotGauge();
 const worker = createLlmWorker({
+  slots,
   connection,
   concurrency: cfg.worker.concurrency,
   pausedRecheckMs: cfg.worker.pausedRecheckMs,
@@ -57,7 +60,13 @@ const worker = createLlmWorker({
     [CONTROL_VALUE]: jitter,
     [VARIANT_VALUE]: new TokenPacing({ pacerFor: pacerFor(runId) }),
   }),
-  deps: { gateway, chat: createChatClient(cfg.fakeLlmUrl), outcomes: new RedisOutcomeStore(redis), clock: realClock },
+  deps: {
+    gateway,
+    chat: createChatClient(cfg.fakeLlmUrl),
+    outcomes: new RedisOutcomeStore(redis),
+    telemetry: new RedisTelemetry(redis),
+    clock: realClock,
+  },
 });
 
 worker.on('failed', (job, err) => {
@@ -65,7 +74,17 @@ worker.on('failed', (job, err) => {
 });
 console.log(`worker up: concurrency=${cfg.worker.concurrency}`);
 
+// Both strategies hold a slot while they wait. If the peak ever reaches the
+// concurrency, the pool (not the strategy) was slowing jobs down.
+let lastLogged = '';
+const slotLog = setInterval(() => {
+  const line = `slots in use: ${slots.inUse}, peak ${slots.peak} of ${cfg.worker.concurrency}`;
+  if (line !== lastLogged) console.log(line);
+  lastLogged = line;
+}, 10_000);
+
 const shutdown = async () => {
+  clearInterval(slotLog);
   await worker.close();
   await gateway.close();
   await Promise.all([connection.quit(), redis.quit()]);

@@ -16,9 +16,10 @@ import { ON_TIME_THRESHOLD_MS, type Strategy } from '../experiment.js';
 import type { ExperimentGateway } from '../flagsmith/gateway.js';
 import { estimatePromptTokens } from '../fake-llm/server.js';
 import type { ChatFn } from '../llm/client.js';
-import { syntheticPrompt } from '../llm/client.js';
+import { isRateLimited, syntheticPrompt } from '../llm/client.js';
 import type { Clock } from '../lib/clock.js';
 import { KillSwitchError, type CallStrategy } from '../strategies/types.js';
+import type { AttemptOutcome, Telemetry } from './telemetry.js';
 
 export interface LlmJobData {
   runId: string;
@@ -56,12 +57,19 @@ export interface ProcessorDeps {
   chat: ChatFn;
   outcomes: OutcomeStore;
   clock: Clock;
+  /** Optional per second counters for the live dashboard. */
+  telemetry?: Telemetry;
 }
 
 export type ProcessResult = { status: 'paused' } | { status: 'duplicate' } | { status: 'done'; record: JobRecord };
 
 export async function processLlmJob(jobId: string, data: LlmJobData, deps: ProcessorDeps): Promise<ProcessResult> {
-  if (await deps.gateway.isPaused()) return { status: 'paused' };
+  const count = (strategy: Strategy | 'none', outcome: AttemptOutcome) =>
+    deps.telemetry?.count(data.runId, strategy, outcome, deps.clock.now());
+  if (await deps.gateway.isPaused()) {
+    count('none', 'parked');
+    return { status: 'paused' };
+  }
 
   const strategy = await deps.gateway.strategyFor(data.customerId);
   const prompt = syntheticPrompt(data.promptTokens);
@@ -73,11 +81,21 @@ export async function processLlmJob(jobId: string, data: LlmJobData, deps: Proce
       chargedTokens,
       send: async () => {
         if (await deps.gateway.isPaused()) throw new KillSwitchError();
-        return deps.chat({ apiKey: data.customerId, prompt, maxTokens: data.maxTokens });
+        try {
+          const res = await deps.chat({ apiKey: data.customerId, prompt, maxTokens: data.maxTokens });
+          count(strategy, 'ok');
+          return res;
+        } catch (err) {
+          count(strategy, isRateLimited(err) ? '429' : 'error');
+          throw err;
+        }
       },
     });
   } catch (err) {
-    if (err instanceof KillSwitchError) return { status: 'paused' };
+    if (err instanceof KillSwitchError) {
+      count(strategy, 'parked');
+      return { status: 'paused' };
+    }
     throw err;
   }
 
