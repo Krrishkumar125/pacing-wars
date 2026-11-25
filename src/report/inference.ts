@@ -34,17 +34,26 @@ const variance = (xs: number[]) => {
   return xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1);
 };
 
-/** Error function, Abramowitz and Stegun 7.1.26 (error below 1.5e-7). */
+/**
+ * Error function. Taylor series near zero, continued fraction for the tail.
+ * Both are exact formulas, accurate to about 1e-12 here; no fitted constants.
+ */
 export function erf(x: number): number {
-  const s = Math.sign(x);
   const ax = Math.abs(x);
-  const t = 1 / (1 + 0.3275911 * ax);
-  const y =
-    1 -
-    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) *
-      t *
-      Math.exp(-ax * ax);
-  return s * y;
+  if (ax < 3) {
+    // erf(x) = 2/sqrt(pi) * sum (-1)^n x^(2n+1) / (n! (2n+1))
+    let term = ax;
+    let sum = ax;
+    for (let n = 1; n < 100 && Math.abs(term) > 1e-17 * Math.abs(sum); n++) {
+      term *= (-ax * ax) / n;
+      sum += term / (2 * n + 1);
+    }
+    return Math.sign(x) * ((2 / Math.sqrt(Math.PI)) * sum);
+  }
+  // erfc(x) = exp(-x^2) / sqrt(pi) / (x + (1/2) / (x + 1 / (x + (3/2) / (x + ...))))
+  let cf = ax;
+  for (let k = 60; k >= 1; k--) cf = ax + k / 2 / cf;
+  return Math.sign(x) * (1 - Math.exp(-ax * ax) / Math.sqrt(Math.PI) / cf);
 }
 
 export const normalCdf = (z: number): number => 0.5 * (1 + erf(z / Math.SQRT2));

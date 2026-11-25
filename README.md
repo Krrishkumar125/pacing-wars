@@ -138,7 +138,7 @@ npm test             # unit tests, plus a Redis + BullMQ end to end test when Re
 npm run typecheck
 ```
 
-CI runs the type check, the format check and every test (with a real Redis) on Node 20, 22 and 24, then rebuilds the committed results pages from their job logs.
+CI runs the type check, the format check and every test (with a real Redis) on Node 22, then rebuilds the committed results pages from their job logs.
 
 The Flagsmith test runs the worker's flag code against a real Flagsmith server. It turns the kill switch on and off, so it only runs when you opt in, and it refuses to run in an environment called `Experiment`:
 

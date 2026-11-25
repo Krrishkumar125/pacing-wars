@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bootstrap, normalCdf, normalQuantile, sampleRatio, tQuantile, welch } from '../src/report/inference.js';
+import { bootstrap, erf, normalCdf, normalQuantile, sampleRatio, tQuantile, welch } from '../src/report/inference.js';
 
 describe('distribution helpers', () => {
   it('normal quantile and cdf match textbook values', () => {
@@ -7,6 +7,16 @@ describe('distribution helpers', () => {
     expect(normalQuantile(0.01)).toBeCloseTo(-2.326348, 5);
     expect(normalCdf(1.959964)).toBeCloseTo(0.975, 6);
     expect(normalCdf(0)).toBeCloseTo(0.5, 7);
+  });
+
+  it('erf matches reference values on both sides of the switch at 3', () => {
+    expect(erf(0)).toBe(0);
+    expect(erf(0.5)).toBeCloseTo(0.5204998778, 9);
+    expect(erf(-1)).toBeCloseTo(-0.8427007929, 9);
+    expect(erf(2.9)).toBeCloseTo(0.9999589021, 9);
+    expect(erf(3)).toBeCloseTo(0.9999779095, 9);
+    expect(erf(3.5)).toBeCloseTo(0.9999992569, 9);
+    expect(erf(6)).toBe(1);
   });
 
   it('t quantile matches t tables', () => {
