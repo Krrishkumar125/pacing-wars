@@ -75,3 +75,70 @@ describe('results page', () => {
     expect(parseResults({ results: { payload: { metrics: [], srm_p_value: null } } })?.metrics).toEqual([]);
   });
 });
+
+describe('results page analysis', () => {
+  const band = (label: string, min: number, max: number, a: number, b: number) => ({
+    band: { label, min, max },
+    arms: { [CONTROL_VALUE]: { customers: 50, onTimeRate: a }, [VARIANT_VALUE]: { customers: 52, onTimeRate: b } },
+    diffPoints: (b - a) * 100,
+  });
+  const analysis = {
+    onTime: {
+      welch: { diff: 0.12, low: 0.08, high: 0.16, se: 0.02, df: 300, probVariantHigher: 0.9999 },
+      bootstrap: { diff: 0.12, low: 0.081, high: 0.159 },
+    },
+    rateLimited: {
+      welch: { diff: -1.2, low: -1.4, high: -1.0, se: 0.1, df: 250, probVariantHigher: 0 },
+      bootstrap: { diff: -1.2, low: -1.41, high: -0.99 },
+    },
+    split: { control: 158, variant: 162, chiSquare: 0.05, pValue: 0.82, mismatch: false },
+    bands: [
+      band('Burst fits in a minute (up to 1.0x)', 0, 1, 0.99, 0.99),
+      band('A little over (1.0x to 1.4x)', 1, 1.4, 0.9, 0.97),
+      band('Far over (above 1.4x)', 1.4, Infinity, 0.6, 0.9),
+    ],
+  };
+  const input = {
+    summary,
+    expectedJobs: 8000,
+    metricIds: { onTime: 1, rateLimited: 2, latency: 3 },
+    analysis,
+    generatedAt: new Date('2026-11-28T10:00:00Z'),
+  };
+
+  it('shows the load breakdown chart, both intervals and the split check', () => {
+    const html = renderHtml(input);
+    expect(html).toContain('<svg class="chart"');
+    expect(html).toContain('+12.00 pts');
+    expect(html).toContain('+8.00 to +16.00 pts');
+    expect(html).toContain('+8.10 to +15.90 pts');
+    expect(html).toContain('158 customers on the control');
+    expect(html).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it('explains where the gap comes from', () => {
+    const text = explain(input).join(' ');
+    expect(text).toContain('fits inside their limit, the gap is 0.0 points');
+    expect(text).toContain('far over their limit it is 30.0 points');
+  });
+
+  it('warns loudly on a broken split', () => {
+    const broken = { ...input, analysis: { ...analysis, split: { ...analysis.split, pValue: 1e-6, mismatch: true } } };
+    expect(renderHtml(broken)).toContain('The split looks broken');
+  });
+});
+
+describe('agreement with Flagsmith', () => {
+  it('puts the job log mean next to Flagsmith sum / n for each arm', () => {
+    const html = renderHtml({
+      summary,
+      expectedJobs: 8000,
+      flagsmith: { metrics: [metric(1, 0.99)], srm_p_value: 0.4 },
+      metricIds: { onTime: 1, rateLimited: 2, latency: 3 },
+      generatedAt: new Date('2026-11-28T10:00:00Z'),
+    });
+    expect(html).toContain('Do the numbers agree?');
+    expect(html).toContain('<td>70.0% (160)</td><td>50.0% (150)</td>');
+    expect(html).toContain('<td>80.0% (160)</td><td>66.7% (150)</td>');
+  });
+});

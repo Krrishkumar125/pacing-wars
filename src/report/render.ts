@@ -4,7 +4,9 @@
  * loses or the result is unclear.
  */
 import { CONTROL_VALUE, HYPOTHESIS, VARIANT_KEY, VARIANT_VALUE } from '../experiment.js';
-import type { FlagsmithResults, MetricResult } from './flagsmithResults.js';
+import type { Analysis, MetricCheck } from './analysis.js';
+import type { BandRow } from './breakdown.js';
+import { variantMean, type FlagsmithResults, type MetricResult } from './flagsmithResults.js';
 import type { ArmSummary, RunSummary } from './stats.js';
 
 export interface ReportInput {
@@ -12,6 +14,8 @@ export interface ReportInput {
   expectedJobs: number;
   flagsmith?: FlagsmithResults;
   metricIds?: { onTime: number; rateLimited: number; latency: number };
+  /** Second opinion, sample ratio and load breakdown from the job log. */
+  analysis?: Analysis;
   generatedAt: Date;
 }
 
@@ -68,6 +72,14 @@ export function explain(input: ReportInput): string[] {
   out.push(
     `Why the trade off exists: pacing never sends a call the budget cannot take, so it wastes no requests, but a job can wait in line before it is sent. Retrying sends right away and gets lucky on small bursts, but on big bursts every rejected call still uses up part of the per-minute limit, so it keeps the limit full of failures. Median latency was ${num(b.latencyP50s, 1)} s with pacing and ${num(a.latencyP50s, 1)} s with retry; the 95th percentile was ${num(b.latencyP95s, 1)} s and ${num(a.latencyP95s, 1)} s.`,
   );
+  const bands = input.analysis?.bands.filter((r) => Number.isFinite(r.diffPoints));
+  if (bands && bands.length >= 2) {
+    const first = bands[0]!;
+    const last = bands[bands.length - 1]!;
+    out.push(
+      `Split by load: for customers whose busiest minute ${first.band.max <= 1 ? 'fits inside their limit' : `is ${first.band.label.toLowerCase()}`}, the gap is ${num(first.diffPoints, 1)} points; for customers far over their limit it is ${num(last.diffPoints, 1)} points.`,
+    );
+  }
   if (b.failedJobs || a.failedJobs) {
     out.push(
       `Jobs that gave up: ${a.failedJobs} on jitter retry, ${b.failedJobs} on token pacing. They count as not done within 60 seconds.`,
@@ -83,6 +95,101 @@ function metricRow(name: string, m: MetricResult | undefined): string {
   const inf = m?.inference[VARIANT_KEY];
   if (!m || !inf) return `<tr><th scope="row">${name}</th><td colspan="3">collecting data</td></tr>`;
   return `<tr><th scope="row">${name}</th><td>${inf.lift >= 0 ? '+' : ''}${pct(inf.lift)}</td><td>${pct(inf.ci_low)} to ${pct(inf.ci_high)}</td><td>${chance(inf.chance_to_win)}</td></tr>`;
+}
+
+const signed = (x: number, d = 1) => `${x >= 0 ? '+' : ''}${num(x, d)}`;
+
+function checkRow(name: string, scale: number, unit: string, c: MetricCheck): string {
+  if (!c.welch || !c.bootstrap) return `<tr><th scope="row">${name}</th><td colspan="3">not enough customers</td></tr>`;
+  const w = c.welch;
+  const b = c.bootstrap;
+  const iv = (lo: number, hi: number) => `${signed(lo * scale, 2)} to ${signed(hi * scale, 2)}${unit}`;
+  return `<tr><th scope="row">${name}</th><td>${signed(w.diff * scale, 2)}${unit}</td><td>${iv(w.low, w.high)}</td><td>${iv(b.low, b.high)}</td></tr>`;
+}
+
+/** Grouped bars: on time rate per arm inside each load band. Inline SVG, no scripts. */
+export function bandChart(rows: BandRow[]): string {
+  const w = 640;
+  const h = 240;
+  const top = 20;
+  const base = h - 50;
+  const groupW = (w - 40) / rows.length;
+  const barW = Math.min(70, groupW / 3);
+  const y = (v: number) => base - (Number.isFinite(v) ? v : 0) * (base - top);
+  const bars = rows
+    .map((r, i) => {
+      const x0 = 40 + i * groupW + groupW / 2 - barW - 4;
+      const a = r.arms[CONTROL_VALUE].onTimeRate;
+      const b = r.arms[VARIANT_VALUE].onTimeRate;
+      const bar = (x: number, v: number, cls: string) =>
+        `<rect class="${cls}" x="${x.toFixed(1)}" y="${y(v).toFixed(1)}" width="${barW.toFixed(1)}" height="${(base - y(v)).toFixed(1)}"/>` +
+        `<text x="${(x + barW / 2).toFixed(1)}" y="${(y(v) - 4).toFixed(1)}" text-anchor="middle">${Number.isFinite(v) ? pct(v) : 'n/a'}</text>`;
+      const label = esc(r.band.label.replace(/ \(.*\)$/, ''));
+      const sub = esc(r.band.label.match(/\((.*)\)$/)?.[1] ?? '');
+      return (
+        bar(x0, a, 'ctl') +
+        bar(x0 + barW + 8, b, 'var') +
+        `<text x="${(x0 + barW + 4).toFixed(1)}" y="${base + 18}" text-anchor="middle">${label}</text>` +
+        `<text class="muted" x="${(x0 + barW + 4).toFixed(1)}" y="${base + 34}" text-anchor="middle">${sub}, ${r.arms[CONTROL_VALUE].customers} vs ${r.arms[VARIANT_VALUE].customers} customers</text>`
+      );
+    })
+    .join('');
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Jobs done within 60 seconds by load band">
+  <line x1="40" y1="${base}" x2="${w}" y2="${base}" stroke="#999"/>
+  ${bars}
+</svg>
+<p class="legend"><span class="sw ctl"></span> full_jitter_retry (control) <span class="sw var"></span> token_pacing</p>`;
+}
+
+function analysisSection(a: Analysis, flagsmithSrm: number | null | undefined): string {
+  const split = a.split;
+  const srmText = split.mismatch
+    ? `<p class="warn">The split looks broken: ${split.control} vs ${split.variant} customers (chi square p = ${split.pValue.toExponential(1)}). Treat the result with suspicion.</p>`
+    : `<p>Split: ${split.control} customers on the control and ${split.variant} on the variant. A chi square test against the planned 50/50 gives p = ${num(split.pValue, 2)}, so the split looks healthy${flagsmithSrm != null ? ` (Flagsmith's own sample ratio check: p = ${num(flagsmithSrm, 2)})` : ''}.</p>`;
+  return `<h2>Where the difference comes from</h2>
+<p>Customers grouped by their busiest minute, as a multiple of their own rate limit. If the hypothesis is right, the arms should tie when a burst fits in one minute and pull apart above that.</p>
+${bandChart(a.bands)}
+<table>
+  <thead><tr><th>Peak load</th><th>Customers (A / B)</th><th>A: jitter retry</th><th>B: token pacing</th><th>Gap</th></tr></thead>
+  <tbody>${a.bands
+    .map(
+      (r) =>
+        `<tr><th scope="row">${esc(r.band.label)}</th><td>${r.arms[CONTROL_VALUE].customers} / ${r.arms[VARIANT_VALUE].customers}</td><td>${Number.isFinite(r.arms[CONTROL_VALUE].onTimeRate) ? pct(r.arms[CONTROL_VALUE].onTimeRate) : 'n/a'}</td><td>${Number.isFinite(r.arms[VARIANT_VALUE].onTimeRate) ? pct(r.arms[VARIANT_VALUE].onTimeRate) : 'n/a'}</td><td>${Number.isFinite(r.diffPoints) ? signed(r.diffPoints) + ' pts' : 'n/a'}</td></tr>`,
+    )
+    .join('')}
+  </tbody>
+</table>
+<h2>Second opinion from the job log</h2>
+<p>The same comparison without Flagsmith's engine: one value per customer, a Welch 95% confidence interval and a bootstrap 95% interval (4,000 resamples, fixed seed). If both exclude zero on the same side as Flagsmith's credible interval, the result does not depend on the stats method.</p>
+<table>
+  <thead><tr><th>Metric (B minus A)</th><th>Difference</th><th>Welch 95% CI</th><th>Bootstrap 95% CI</th></tr></thead>
+  <tbody>
+  ${checkRow('Jobs done within 60 s', 100, ' pts', a.onTime)}
+  ${checkRow('429s per job', 1, '', a.rateLimited)}
+  </tbody>
+</table>
+${srmText}`;
+}
+
+/**
+ * Do Flagsmith's numbers match our job log? Flagsmith's per variant mean is
+ * sum / n over identities; ours is the mean over customers of their own rate.
+ */
+export function agreementRows(input: ReportInput): string {
+  const m = input.flagsmith?.metrics.find((x) => x.metric_id === input.metricIds?.onTime);
+  if (!m) return '';
+  const row = (label: string, ours: number, key: string, n: number) => {
+    const theirs = variantMean(m, key);
+    const nTheirs = m.variants[key]?.n;
+    return `<tr><th scope="row">${label}</th><td>${pct(ours)} (${n})</td><td>${theirs === undefined ? 'n/a' : `${pct(theirs)} (${nTheirs})`}</td></tr>`;
+  };
+  const a = input.summary.arms[CONTROL_VALUE];
+  const b = input.summary.arms[VARIANT_VALUE];
+  return `<h3>Do the numbers agree?</h3>
+<table>
+  <thead><tr><th>Jobs done within 60 s</th><th>Job log (customers)</th><th>Flagsmith sum / n (identities)</th></tr></thead>
+  <tbody>${row('A: control', a.onTimeRate, 'control', a.customers)}${row('B: token_pacing', b.onTimeRate, VARIANT_KEY, b.customers)}</tbody>
+</table>`;
 }
 
 export function renderHtml(input: ReportInput): string {
@@ -106,6 +213,12 @@ export function renderHtml(input: ReportInput): string {
   .note { background: #f6f6f6; border-left: 4px solid #999; padding: .6rem .9rem; }
   .warn { background: #fff4e5; border-left: 4px solid #e69500; padding: .6rem .9rem; }
   code { background: #f0f0f0; padding: 0 .25rem; }
+  .chart { width: 100%; height: auto; font-size: 12px; }
+  .chart .ctl, .sw.ctl { fill: #6d28d9; background: #6d28d9; }
+  .chart .var, .sw.var { fill: #0f766e; background: #0f766e; }
+  .chart .muted { fill: #666; font-size: 11px; }
+  .legend { font-size: .9rem; color: #444; }
+  .sw { display: inline-block; width: .9rem; height: .9rem; vertical-align: -2px; margin: 0 .3rem 0 .8rem; }
 </style>
 </head>
 <body>
@@ -135,6 +248,8 @@ ${explain(input)
   </tbody>
 </table>
 <p class="note">For "lower is better" metrics, Flagsmith's chance to win already accounts for the direction.</p>
+${agreementRows(input)}
+${input.analysis ? analysisSection(input.analysis, input.flagsmith?.srm_p_value) : ''}
 <h2>Limits of this test</h2>
 <ul>
   <li>Traffic is simulated: 300+ customers with seeded bursts, against a fake provider that copies OpenAI style limits (requests and tokens per minute, max_tokens charged up front, rejected requests counted). Real providers differ in detail.</li>
