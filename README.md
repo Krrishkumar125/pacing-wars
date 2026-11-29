@@ -7,9 +7,9 @@ when your LLM jobs hit a provider rate limit, should you **retry on 429 with ful
 
 Built for Toggle Wars (Flagsmith x WeMakeDevs), Track 1: Test Something Real.
 
-![Live dashboard during a smoke run: jitter retry keeps the provider busy with 429s for minutes while token pacing sends only what fits](docs/img/dashboard.png)
+![Live dashboard at the end of run-1: jitter retry keeps the provider busy with 429s for minutes while token pacing sends only what fits](docs/img/dashboard.png)
 
-_The live dashboard during a 120 customer smoke run. Left: customers on jitter retry. Their 429s (red) keep filling the per minute limit long after the burst, so accepted calls (purple) drop to almost nothing. Right: customers on token pacing never get a 429._
+_The live dashboard at the end of the primary run (320 customers, 9,545 jobs). Left: customers on jitter retry. Their 429s (red) keep filling the per minute limit long after each burst, so accepted calls (purple) fade out. Right: customers on token pacing never get a 429. Top right: Flagsmith's result and the completed experiment, rolled out to the variant._
 
 ## Why this matters
 
@@ -37,29 +37,67 @@ Why a Mean metric and not an Occurrence metric: Flagsmith aggregates every metri
 
 ## Results
 
-**Primary run (320 customers, seed 42):** scheduled for 27 Nov. This section will hold the numbers, the Flagsmith screenshots and the decision, whatever they turn out to be.
+### Primary run: token pacing wins, and was rolled out
 
-**Smoke run (26 Nov, 120 customers over 60 s, not the pre-registered run):**
+Run `run-1`, 29 Nov 2026: 320 customers, seed 42, 180 second spread, rejected requests counted, exactly as pre-registered. All 9,545 jobs were recorded once. Job log, summary and results page: [results/run-1](results/run-1).
+
+|                                      | A: jitter retry (control) | B: token pacing |
+| ------------------------------------ | ------------------------- | --------------- |
+| Customers                            | 155                       | 165             |
+| Jobs done within 60 s (per customer) | 86.1%                     | 97.7%           |
+| 429s per job (per customer)          | 1.43                      | 0               |
+| Jobs that gave up                    | 933 of 4,593              | 0 of 4,952      |
+| Provider calls                       | 13,089                    | 4,952           |
+| Median latency                       | 0.7 s                     | 0.8 s           |
+| p95 latency                          | 276 s                     | 58 s            |
+
+Flagsmith Experimentation (token_pacing vs control):
+
+| Metric                                    | Lift   | 95% credible interval | Chance to win |
+| ----------------------------------------- | ------ | --------------------- | ------------- |
+| Jobs done within 60 s (primary)           | +13.6% | +9.2% to +17.9%       | over 99.9%    |
+| 429s per job (guardrail, lower is better) | -100%  | -100% to -100%        | over 99.9%    |
+| Job latency (lower is better)             | -76.4% | -84.1% to -68.8%      | over 99.9%    |
+
+**Decision.** The pre-registered rule was: ship `token_pacing` if Flagsmith's chance to win on the primary metric is at least 95% and the 429 guardrail did not get worse. Both held, so the experiment was completed with `npm run experiment -- ship token_pacing`. The same flag now serves `token_pacing` to every customer, old and new, with no redeploy.
+
+**Checks done before trusting it** (all on the results page):
+
+- Flagsmith's per variant means match the job log exactly: 133.40 / 155 = 86.07% and 161.27 / 165 = 97.74%.
+- Second opinion from the job log, one value per customer: difference +11.7 points, Welch 95% CI +8.3 to +15.0, bootstrap 95% CI +8.4 to +15.0.
+- Sample ratio: 155 vs 165 customers against a planned 50/50, chi square p = 0.58. The split is healthy.
+- Worker slots never limited either arm: peak 1,299 busy of 2,000.
+
+**Where the gap comes from.** Customers grouped by their busiest minute, as a multiple of their own limit:
+
+| Peak load                     | Customers (A / B) | A: jitter retry | B: token pacing | Gap       |
+| ----------------------------- | ----------------- | --------------- | --------------- | --------- |
+| Fits in a minute (up to 1.0x) | 44 / 49           | 100%            | 100%            | 0 pts     |
+| A little over (1.0x to 1.4x)  | 38 / 35           | 98.6%           | 100%            | +1.4 pts  |
+| Far over (above 1.4x)         | 73 / 81           | 71.1%           | 95.4%           | +24.2 pts |
+
+That is the shape the hypothesis predicted: no difference when a burst fits, a large one when it does not. Retries are not the problem; retries that keep a full limit full are.
+
+### Does the answer change if the provider does not count rejected requests?
+
+Yes. Secondary run `sens-1`, in its own Flagsmith environment, same traffic, with `FAKE_LLM_COUNT_REJECTED=false` ([results/sens-1](results/sens-1)):
 
 |                                      | A: jitter retry | B: token pacing |
 | ------------------------------------ | --------------- | --------------- |
-| Jobs done within 60 s (per customer) | 79.3%           | 97.5%           |
-| 429s per job                         | 1.88            | 0               |
-| Jobs that gave up                    | 532 of 1,739    | 0 of 1,718      |
-| Provider calls                       | 5,929           | 1,718           |
-| p95 latency                          | 283 s           | 52 s            |
+| Jobs done within 60 s (per customer) | 98.9%           | 97.8%           |
+| 429s per job                         | 0.91            | 0               |
+| Jobs that gave up                    | 35              | 0               |
+| Provider calls                       | 10,932          | 4,948           |
 
-Where the gap comes from (customers grouped by their busiest minute, as a multiple of their own limit):
+Flagsmith gives token pacing only a 3.4% chance to win here (lift -1.1%, credible interval -2.3% to +0.1%), so under the same rule the control would stay. Pacing still removes every 429 and sends 55% fewer calls, but it does not finish more jobs on time.
 
-| Peak load                     | A: jitter retry | B: token pacing |
-| ----------------------------- | --------------- | --------------- |
-| Fits in a minute (up to 1.0x) | 100%            | 100%            |
-| A little over (1.0x to 1.4x)  | 95.1%           | 100%            |
-| Far over (above 1.4x)         | 62.0%           | 95.5%           |
+**What this means for you:** if your provider counts failed requests against your limit, as [OpenAI documents](https://developers.openai.com/cookbook/examples/how_to_handle_rate_limits), pace on the client. If it does not, retry with full jitter is fine for getting jobs done, and pacing mainly saves calls and noise.
 
-That is the shape the hypothesis predicts: no difference when a burst fits, a large one when it does not. The Welch and bootstrap 95% intervals for the difference (computed from the job log, one value per customer) were +11.8 to +24.6 and +11.9 to +24.5 points.
+### Kill switch
 
-Every results page (`npm run report`) shows this breakdown, Flagsmith's lift, credible interval and chance to win, a second opinion from the job log, a sample ratio check, and a table that puts Flagsmith's per variant means next to the job log's. It says plainly when the variant loses or the result is unclear.
+In a separate short run (60 customers, its own environment, so run-1 was never paused), turning `llm_jobs_paused` on stopped new provider calls within 1.5 s, they stayed at zero for 25 s, and calls resumed about 4 s after the flag was turned off. Calls already in flight finished; nothing new was sent.
+
+Every results page (`npm run report`) shows the Flagsmith numbers, the second opinion, the sample ratio check, the load breakdown and a plain verdict, including when the variant loses or the result is unclear.
 
 ## How it works
 
@@ -125,6 +163,8 @@ SIM_RUN_ID=run-1 npm run report           # writes results/run-1/index.html with
 npm run experiment -- ship token_pacing   # only if the decision rule says so
 ```
 
+For the secondary run, bootstrap a separate environment first so its data never mixes with run-1: `FLAGSMITH_ENV=Sensitivity npm run bootstrap`, `npm run experiment -- start`, then `FAKE_LLM_COUNT_REJECTED=false SIM_CUSTOMERS=320 SIM_SPREAD_MS=180000 SIM_RUN_ID=sens-1 npm run demo`.
+
 Each piece can also run on its own (`npm run fake-llm`, `npm run worker`, `npm run dashboard`, `npm run simulate`), and you can run more than one worker. `npm run peek -- run-1` prints the job log summary so far.
 
 Rebuild any committed results page without Redis or Flagsmith: `SIM_RUN_ID=run-1 REPORT_OFFLINE=1 npm run report`.
@@ -153,7 +193,8 @@ What each test proves is listed in [docs/TEST-PLAN.md](docs/TEST-PLAN.md).
 ## Limits
 
 - Traffic is simulated. The fake provider copies the published behaviour of OpenAI style limits but is not a real provider.
-- The result leans on rejected requests counting against the limit, as OpenAI documents. A secondary run with that switched off (`FAKE_LLM_COUNT_REJECTED=false`) checks how much.
+- The result depends on rejected requests counting against the limit, as OpenAI documents. With that switched off, the win disappears (see above).
+- Pacing only works as well as the client knows its own limits. In a small side probe (80 customers, not pre-registered) with the pacer set to 60% of the real limit (`PACER_HEADROOM=0.6`), its edge shrank to about +4 points with no clear winner. Setting it above the real limit (1.3) gave a few 429s but kept the win.
 - Each customer has its own limit, so the two arms never share a budget. With one shared key the arms would interfere and an A/B split by customer would not be fair.
 - One machine, one seed per run. Change `SIM_SEED` to try other workloads.
 

@@ -57,4 +57,14 @@ Run in separate Flagsmith environments so they never mix with the primary data:
 
 ## Changes after the primary run started
 
-None yet.
+None. The design, metrics and decision rule above were used as written.
+
+## Outcome (29 Nov 2026)
+
+- Primary run `run-1`: all 9,545 jobs recorded once. Split 155 / 165 customers (chi square p = 0.58). Flagsmith means match the job log.
+- Primary metric: 86.1% (control) vs 97.7% (token pacing). Flagsmith lift +13.6%, credible interval +9.2% to +17.9%, chance to win over 99.9%. Welch and bootstrap intervals on the job log: +8.3 to +15.0 points.
+- Guardrail: 429s per job 1.43 vs 0. Did not get worse.
+- Decision: ship. `npm run experiment -- ship token_pacing` completed the experiment with the variant rolled out.
+- Predicted shape held: no gap for bursts that fit (100% vs 100%), +24.2 points far over the limit.
+- Secondary run 1 (rejected requests not counted): 98.9% vs 97.8%, Flagsmith chance to win for pacing 3.4%. The win depends on how the provider counts failed requests.
+- Secondary run 2 (another seed): not run.
