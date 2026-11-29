@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacing Wars results: run-1</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+  h1 { font-size: 1.6rem; margin-bottom: .2rem; }
+  .sub { color: #555; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .45rem .5rem; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .note { background: #f6f6f6; border-left: 4px solid #999; padding: .6rem .9rem; }
+  .warn { background: #fff4e5; border-left: 4px solid #e69500; padding: .6rem .9rem; }
+  code { background: #f0f0f0; padding: 0 .25rem; }
+  .chart { width: 100%; height: auto; font-size: 12px; }
+  .chart .ctl, .sw.ctl { fill: #6d28d9; background: #6d28d9; }
+  .chart .var, .sw.var { fill: #0f766e; background: #0f766e; }
+  .chart .muted { fill: #666; font-size: 11px; }
+  .legend { font-size: .9rem; color: #444; }
+  .sw { display: inline-block; width: .9rem; height: .9rem; vertical-align: -2px; margin: 0 .3rem 0 .8rem; }
+</style>
+</head>
+<body>
+<h1>Pacing Wars: jitter retry vs token pacing</h1>
+<p class="sub">Run <code>run-1</code>, 9545 jobs, generated 2026-11-29T09:28:17.216Z</p>
+
+<h2>Hypothesis</h2>
+<p>When a customer sends a burst of LLM jobs that is bigger than its rate limit, pacing calls on the client with a shared token budget (token_pacing) finishes more jobs within 60 seconds than retrying on 429 with full jitter (full_jitter_retry), and it cuts 429s per job.</p>
+<h2>What happened</h2>
+<p>Customers on token pacing finished 97.7% of their jobs within 60 seconds, against 86.1% for customers on jitter retry (+11.7 points).</p>
+<p>Pacing got 0.00 429s per job, jitter retry got 1.43. In total the provider saw 4952 requests for 4952 paced jobs and 13089 for 4593 retried jobs.</p>
+<p>Flagsmith gives token pacing a over 99.9% chance to beat the control on the primary metric, and the guardrail held. That clears the 95% bar set before the run, so the decision rule says: roll token pacing out to everyone with the same flag.</p>
+<p>Why the trade off exists: pacing never sends a call the budget cannot take, so it wastes no requests, but a job can wait in line before it is sent. Retrying sends right away and gets lucky on small bursts, but on big bursts every rejected call still uses up part of the per-minute limit, so it keeps the limit full of failures. Median latency was 0.8 s with pacing and 0.7 s with retry; the 95th percentile was 57.8 s and 275.7 s.</p>
+<p>Split by load: for customers whose busiest minute fits inside their limit, the gap is 0.0 points; for customers far over their limit it is 24.2 points.</p>
+<p>Jobs that gave up: 933 on jitter retry, 0 on token pacing. They count as not done within 60 seconds.</p>
+<h2>Per arm (from the job log)</h2>
+<table>
+  <thead><tr><th>Arm</th><th>Customers</th><th>Jobs</th><th>Done in 60 s</th><th>429s per job</th><th>p50</th><th>p95</th><th>Gave up</th></tr></thead>
+  <tbody>
+      <tr><th scope="row">A: full_jitter_retry (control)</th><td>155</td><td>4593</td><td>86.1%</td><td>1.43</td><td>0.7 s</td><td>275.7 s</td><td>933</td></tr>
+      <tr><th scope="row">B: token_pacing</th><td>165</td><td>4952</td><td>97.7%</td><td>0.00</td><td>0.8 s</td><td>57.8 s</td><td>0</td></tr>
+  </tbody>
+</table>
+<p class="note">Rates are averaged per customer first, then across customers, which is how Flagsmith aggregates a Mean metric.</p>
+<h2>Flagsmith Experimentation (token_pacing vs control)</h2>
+<table>
+  <thead><tr><th>Metric</th><th>Lift</th><th>95% credible interval</th><th>Chance to win</th></tr></thead>
+  <tbody>
+  <tr><th scope="row">Jobs done within 60 s (primary)</th><td>+13.6%</td><td>9.2% to 17.9%</td><td>over 99.9%</td></tr>
+  <tr><th scope="row">429s per job (guardrail, lower is better)</th><td>-100.0%</td><td>-100.0% to -100.0%</td><td>over 99.9%</td></tr>
+  <tr><th scope="row">Job latency in seconds (lower is better)</th><td>-76.4%</td><td>-84.1% to -68.8%</td><td>over 99.9%</td></tr>
+  </tbody>
+</table>
+<p class="note">For "lower is better" metrics, Flagsmith's chance to win already accounts for the direction.</p>
+<h3>Do the numbers agree?</h3>
+<table>
+  <thead><tr><th>Jobs done within 60 s</th><th>Job log (customers)</th><th>Flagsmith sum / n (identities)</th></tr></thead>
+  <tbody><tr><th scope="row">A: control</th><td>86.1% (155)</td><td>86.1% (155)</td></tr><tr><th scope="row">B: token_pacing</th><td>97.7% (165)</td><td>97.7% (165)</td></tr></tbody>
+</table>
+<h2>Where the difference comes from</h2>
+<p>Customers grouped by their busiest minute, as a multiple of their own rate limit. If the hypothesis is right, the arms should tie when a burst fits in one minute and pull apart above that.</p>
+<svg class="chart" viewBox="0 0 640 240" role="img" aria-label="Jobs done within 60 seconds by load band">
+  <line x1="40" y1="190" x2="640" y2="190" stroke="#999"/>
+  <rect class="ctl" x="69.3" y="20.0" width="66.7" height="170.0"/><text x="102.7" y="16.0" text-anchor="middle">100.0%</text><rect class="var" x="144.0" y="20.0" width="66.7" height="170.0"/><text x="177.3" y="16.0" text-anchor="middle">100.0%</text><text x="140.0" y="208" text-anchor="middle">Burst fits in a minute</text><text class="muted" x="140.0" y="224" text-anchor="middle">up to 1.0x, 44 vs 49 customers</text><rect class="ctl" x="269.3" y="22.4" width="66.7" height="167.6"/><text x="302.7" y="18.4" text-anchor="middle">98.6%</text><rect class="var" x="344.0" y="20.0" width="66.7" height="170.0"/><text x="377.3" y="16.0" text-anchor="middle">100.0%</text><text x="340.0" y="208" text-anchor="middle">A little over</text><text class="muted" x="340.0" y="224" text-anchor="middle">1.0x to 1.4x, 38 vs 35 customers</text><rect class="ctl" x="469.3" y="69.1" width="66.7" height="120.9"/><text x="502.7" y="65.1" text-anchor="middle">71.1%</text><rect class="var" x="544.0" y="27.8" width="66.7" height="162.2"/><text x="577.3" y="23.8" text-anchor="middle">95.4%</text><text x="540.0" y="208" text-anchor="middle">Far over</text><text class="muted" x="540.0" y="224" text-anchor="middle">above 1.4x, 73 vs 81 customers</text>
+</svg>
+<p class="legend"><span class="sw ctl"></span> full_jitter_retry (control) <span class="sw var"></span> token_pacing</p>
+<table>
+  <thead><tr><th>Peak load</th><th>Customers (A / B)</th><th>A: jitter retry</th><th>B: token pacing</th><th>Gap</th></tr></thead>
+  <tbody><tr><th scope="row">Burst fits in a minute (up to 1.0x)</th><td>44 / 49</td><td>100.0%</td><td>100.0%</td><td>+0.0 pts</td></tr><tr><th scope="row">A little over (1.0x to 1.4x)</th><td>38 / 35</td><td>98.6%</td><td>100.0%</td><td>+1.4 pts</td></tr><tr><th scope="row">Far over (above 1.4x)</th><td>73 / 81</td><td>71.1%</td><td>95.4%</td><td>+24.2 pts</td></tr>
+  </tbody>
+</table>
+<h2>Second opinion from the job log</h2>
+<p>The same comparison without Flagsmith's engine: one value per customer, a Welch 95% confidence interval and a bootstrap 95% interval (4,000 resamples, fixed seed). If both exclude zero on the same side as Flagsmith's credible interval, the result does not depend on the stats method.</p>
+<table>
+  <thead><tr><th>Metric (B minus A)</th><th>Difference</th><th>Welch 95% CI</th><th>Bootstrap 95% CI</th></tr></thead>
+  <tbody>
+  <tr><th scope="row">Jobs done within 60 s</th><td>+11.67 pts</td><td>+8.33 to +15.01 pts</td><td>+8.36 to +14.98 pts</td></tr>
+  <tr><th scope="row">429s per job</th><td>-1.43</td><td>-1.71 to -1.15</td><td>-1.72 to -1.17</td></tr>
+  </tbody>
+</table>
+<p>Split: 155 customers on the control and 165 on the variant. A chi square test against the planned 50/50 gives p = 0.58, so the split looks healthy.</p>
+<h2>Limits of this test</h2>
+<ul>
+  <li>Traffic is simulated: 300+ customers with seeded bursts, against a fake provider that copies OpenAI style limits (requests and tokens per minute, max_tokens charged up front, rejected requests counted). Real providers differ in detail.</li>
+  <li>Each customer has its own rate limit, so the two arms never compete for one budget. With one shared key, retry storms from one arm would also slow the other.</li>
+  <li>The result depends on burst size. Bursts that fit inside one minute of budget finish on time with either strategy; the difference comes from bursts that do not.</li>
+  <li>One run on one machine. The seed, the code and the Flagsmith setup are in the repo, so anyone can run it again.</li>
+</ul>
+</body>
+</html>
