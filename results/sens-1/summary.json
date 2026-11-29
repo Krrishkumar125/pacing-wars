@@ -1,0 +1,230 @@
+{
+  "workload": {
+    "customers": 320,
+    "seed": 42,
+    "spreadMs": 180000
+  },
+  "summary": {
+    "runId": "sens-1",
+    "jobs": 9545,
+    "arms": {
+      "full_jitter_retry": {
+        "strategy": "full_jitter_retry",
+        "customers": 166,
+        "jobs": 4597,
+        "failedJobs": 35,
+        "onTimeRate": 0.9886431664843814,
+        "pooledOnTimeRate": 0.9773765499238634,
+        "rateLimitedPerJob": 0.9108830552331051,
+        "pooledRateLimitedPerJob": 1.3856863171633673,
+        "providerRequests": 10932,
+        "latencyP50s": 0.721,
+        "latencyP95s": 42.398399999999995
+      },
+      "token_pacing": {
+        "strategy": "token_pacing",
+        "customers": 154,
+        "jobs": 4948,
+        "failedJobs": 0,
+        "onTimeRate": 0.9778308783804565,
+        "pooledOnTimeRate": 0.9609943411479386,
+        "rateLimitedPerJob": 0,
+        "pooledRateLimitedPerJob": 0,
+        "providerRequests": 4948,
+        "latencyP50s": 0.748,
+        "latencyP95s": 51.2552
+      }
+    },
+    "onTimeDiffPoints": -1.0812288103924983
+  },
+  "expectedJobs": 9545,
+  "flagsmith": {
+    "metrics": [
+      {
+        "variants": {
+          "control": {
+            "n": 166,
+            "sum": 164.11476563640733,
+            "sum_squares": 162.52321917629692
+          },
+          "token_pacing": {
+            "n": 154,
+            "sum": 150.58595527059032,
+            "sum_squares": 147.8453708079958
+          }
+        },
+        "inference": {
+          "token_pacing": {
+            "lift": -0.010936492023075835,
+            "ci_low": -0.02268086271179568,
+            "ci_high": 0.0008078786656440101,
+            "chance_to_win": 0.033989889948352336
+          }
+        },
+        "metric_id": 10,
+        "conversions_timeseries": null
+      },
+      {
+        "variants": {
+          "control": {
+            "n": 166,
+            "sum": 151.20658716869545,
+            "sum_squares": 317.7061101903342
+          },
+          "token_pacing": {
+            "n": 154,
+            "sum": 0,
+            "sum_squares": 0
+          }
+        },
+        "inference": {
+          "token_pacing": {
+            "lift": -1,
+            "ci_low": -1,
+            "ci_high": -1,
+            "chance_to_win": 1
+          }
+        },
+        "metric_id": 11,
+        "conversions_timeseries": null
+      },
+      {
+        "variants": {
+          "control": {
+            "n": 166,
+            "sum": 819.173514045222,
+            "sum_squares": 9348.279390821685
+          },
+          "token_pacing": {
+            "n": 154,
+            "sum": 954.9087803840309,
+            "sum_squares": 17208.46185608887
+          }
+        },
+        "inference": {
+          "token_pacing": {
+            "lift": 0.2565314174949864,
+            "ci_low": -0.09534260456310079,
+            "ci_high": 0.6084054395530736,
+            "chance_to_win": 0.07651667291880537
+          }
+        },
+        "metric_id": 12,
+        "conversions_timeseries": null
+      }
+    ],
+    "srm_p_value": null,
+    "exposures_timeseries": {
+      "points": [
+        {
+          "bucket": "2026-11-29T09:00:00+00:00",
+          "new_identities": {
+            "control": 166,
+            "token_pacing": 154
+          }
+        }
+      ],
+      "granularity": "hour"
+    }
+  },
+  "metricIds": {
+    "onTime": 10,
+    "rateLimited": 11,
+    "latency": 12
+  },
+  "analysis": {
+    "onTime": {
+      "welch": {
+        "diff": -0.010812288103924983,
+        "low": -0.02251357975186532,
+        "high": 0.0008890035440153529,
+        "se": 0.005942307614703974,
+        "df": 259.4526832423575,
+        "probVariantHigher": 0.03441426464058012
+      },
+      "bootstrap": {
+        "diff": -0.010812288103924983,
+        "low": -0.023091080690094468,
+        "high": 0.0006645576926894714
+      }
+    },
+    "rateLimited": {
+      "welch": {
+        "diff": -0.9108830552331051,
+        "low": -1.0709327174401362,
+        "high": -0.750833393026074,
+        "se": 0.08106055685277246,
+        "df": 165,
+        "probVariantHigher": 0
+      },
+      "bootstrap": {
+        "diff": -0.9108830552331051,
+        "low": -1.0769760568279647,
+        "high": -0.7517634607732305
+      }
+    },
+    "split": {
+      "control": 166,
+      "variant": 154,
+      "chiSquare": 0.45,
+      "pValue": 0.5023349543605021,
+      "mismatch": false
+    },
+    "bands": [
+      {
+        "band": {
+          "label": "Burst fits in a minute (up to 1.0x)",
+          "min": 0,
+          "max": 1
+        },
+        "arms": {
+          "full_jitter_retry": {
+            "customers": 45,
+            "onTimeRate": 1
+          },
+          "token_pacing": {
+            "customers": 48,
+            "onTimeRate": 1
+          }
+        },
+        "diffPoints": 0
+      },
+      {
+        "band": {
+          "label": "A little over (1.0x to 1.4x)",
+          "min": 1,
+          "max": 1.4
+        },
+        "arms": {
+          "full_jitter_retry": {
+            "customers": 38,
+            "onTimeRate": 1
+          },
+          "token_pacing": {
+            "customers": 35,
+            "onTimeRate": 1
+          }
+        },
+        "diffPoints": 0
+      },
+      {
+        "band": {
+          "label": "Far over (above 1.4x)",
+          "min": 1.4,
+          "max": null
+        },
+        "arms": {
+          "full_jitter_retry": {
+            "customers": 83,
+            "onTimeRate": 0.9772863329687633
+          },
+          "token_pacing": {
+            "customers": 71,
+            "onTimeRate": 0.9519148629660604
+          }
+        },
+        "diffPoints": -2.53714700027029
+      }
+    ]
+  }
+}
